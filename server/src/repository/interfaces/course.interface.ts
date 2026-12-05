@@ -16,7 +16,7 @@ export interface ICourseRepository {
     minPrice: number,
     maxPrice: number
   ): Promise<{ courses: ICourse[]; total: number; totalPages: number }>;
-  findCourseById(courseId: string): Promise<ICourse | null>;
+  findCourseById(courseId: string,session?:ClientSession): Promise<ICourse | null>;
   findCoursesByInstructor(
     instructorId: string,
     page: number,

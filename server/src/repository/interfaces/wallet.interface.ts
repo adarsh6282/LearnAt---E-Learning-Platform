@@ -2,21 +2,16 @@ import { ITransaction, IWallet } from "../../models/interfaces/wallet.interface"
 import { ClientSession, Types } from "mongoose";
 
 export interface IWalletRepository {
-  creditWallet({
-    ownerType,
-    ownerId,
-    amount,
-    courseId,
-    description,
-    session
-  }: {
+creditWallet(
+  data: {
     ownerType: "instructors" | "admin";
-    ownerId?: string | Types.ObjectId;
-    amount: number;
+    ownerId?: string;
     courseId: string;
+    amount: number;
     description: string;
-    session?:ClientSession
-  }): Promise<IWallet | null>;
+  },
+  session?: ClientSession
+): Promise<void>;
 
   findWalletOfInstructor(InstructorId: string,page:number,limit:number): Promise<{wallet:Partial<IWallet>,total:number,totalPages:number,transactions:ITransaction[]}>
 

@@ -9,6 +9,7 @@ import { IComplaint } from "../../models/interfaces/complaint.interface";
 import { ICoupon } from "../../models/interfaces/coupon.interface";
 import { IQuiz } from "../../models/interfaces/quiz.interface";
 import { IPurchase, PurchasedCourse } from "../../repository/implementations/order.repository";
+import { CapturedPayment, PaymentResult } from "../../types/payments.types";
 
 export interface IAuthService {
   registerUser(email: string): Promise<void>;
@@ -50,6 +51,7 @@ export interface IAuthService {
     razorpay_payment_id: string;
     razorpay_signature: string;
   }): Promise<{success:boolean}>;
+  processSuccessfulPayment(payment: CapturedPayment): Promise<PaymentResult>;
   getPreviousOrder(userId:string,courseId:string):Promise<OrderDTO|null>
   updateLectureProgress(userId:string,courseId:string,lectureId:string):Promise<ProgressDTO>
   getUserCourseProgress(userId: string, courseId: string): Promise<ProgressDTO>,
