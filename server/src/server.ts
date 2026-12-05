@@ -23,6 +23,7 @@ import courseRoutes from "./routes/course.routes";
 import reviewRoutes from "./routes/review.routes";
 import chatRoutes from "./routes/chat.routes";
 import messageRoutes from "./routes/message.routes";
+import webhookRoutes from "./routes/webhook.routes";
 
 Database();
 
@@ -39,6 +40,8 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
+
+app.use("/webhooks", webhookRoutes);
 
 
 app.use(nocache());

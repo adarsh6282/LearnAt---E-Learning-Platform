@@ -178,3 +178,7 @@ export const USER_ROUTES = {
 
   COURSE_COUPONS: "/course/coupons/:courseId",
 } as const;
+
+export const WEBHOOK_ROUTES = {
+  RAZORPAY: "/razorpay",
+} as const;

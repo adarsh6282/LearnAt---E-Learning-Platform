@@ -21,6 +21,7 @@ import { AuthService } from "../services/implementation/auth.services";
 import { CertificateService } from "../services/implementation/certificate.service";
 import { LiveSessionService } from "../services/implementation/livesession.services";
 import { MessageService } from "../services/implementation/message.service";
+import { WebhookController } from "../controllers/implementations/webhook.controller";
 
     const authRepository = new AuthRepository();
     const instructorRepository = new InstructorAuth();
@@ -61,5 +62,6 @@ import { MessageService } from "../services/implementation/message.service";
       reviewRepository,
       couponRepository,
     );
+  export const webHookController=new WebhookController(authService)
 
   export const authController=new Authcontroller(authService,messageService,certificateService,livesessionService)
