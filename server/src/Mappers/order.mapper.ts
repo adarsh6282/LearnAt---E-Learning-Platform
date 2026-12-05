@@ -9,6 +9,7 @@ export const toOrderDTO = (order: IOrder): OrderDTO => ({
   razorpayPaymentId: order.razorpayPaymentId ?? undefined,
   razorpaySignature: order.razorpaySignature ?? undefined,
   amount: order.amount ?? 0,
+  payableAmount: order.payableAmount,
   status: order.status,
   currency: order.currency ?? "INR",
 });
