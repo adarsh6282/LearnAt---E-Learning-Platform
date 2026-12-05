@@ -387,6 +387,7 @@ export class AuthService implements IAuthService {
       courseId,
       amount: originalAmount,
       discountAmount: finalAmount,
+      payableAmount: finalAmount * 100,
       currency: "INR",
       razorpayOrderId: razorpayOrder.id,
       status: "created",
