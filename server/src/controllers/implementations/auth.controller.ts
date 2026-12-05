@@ -351,16 +351,31 @@ export class Authcontroller implements IAuthController {
     }
   }
 
-  async verifyOrder(req: Request, res: Response): Promise<void> {
+  async verifyOrder(
+    req: UserRequest,
+    res: Response
+  ): Promise<void> {
     try {
-      const result = await this._authService.verifyPayment(req.body);
-      res.status(httpStatus.OK).json(result);
-    } catch (err: unknown) {
-      console.error(err);
-      const message =
-        err instanceof Error ? err.message : "Something went wrong";
+      const userId = req.user?.id;
 
-      res.status(httpStatus.INTERNAL_SERVER_ERROR).json({ message });
+      if (!userId) {
+        res.sendStatus(401);
+        return;
+      }
+
+      const result = await this._authService.verifyPayment(
+        req.body,
+        userId
+      );
+
+      res.status(result.success ? 200 : 202).json(result);
+
+    } catch (err) {
+      console.error(err);
+
+      res.status(500).json({
+        message: "Payment verification failed",
+      });
     }
   }
 

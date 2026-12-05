@@ -484,111 +484,69 @@ export class AuthService implements IAuthService {
     return toOrderDTO(updatedOrder);
   }
 
-  async verifyPayment({
-    razorpay_order_id,
-    razorpay_payment_id,
-    razorpay_signature,
-  }: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }): Promise<{ success: boolean }> {
-    const body = razorpay_order_id + "|" + razorpay_payment_id;
+  async verifyPayment(
+    {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    }: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    },
+    userId: string
+  ): Promise<PaymentResult> {
+
+    const order =
+      await this._orderRepsitory.getOrderByRazorpayId(
+        razorpay_order_id
+      );
+
+    if (!order || order.userId.toString() !== userId) {
+      throw new Error("Order not found");
+    }
+
+    const body =
+      order.razorpayOrderId + "|" + razorpay_payment_id;
+
     const expectedSignature = crypto
       .createHmac("sha256", process.env.RAZORPAY_SECRET!)
       .update(body)
-      .digest("hex");
+      .digest();
 
-    if (expectedSignature !== razorpay_signature) {
+    if (
+      !/^[a-f0-9]{64}$/i.test(razorpay_signature) ||
+      !crypto.timingSafeEqual(
+        expectedSignature,
+        Buffer.from(razorpay_signature, "hex")
+      )
+    ) {
       throw new Error("Invalid signature");
     }
 
-    const order =
-      await this._orderRepsitory.getOrderByRazorpayId(razorpay_order_id);
-    if (!order) throw new Error("Order not found");
+    const payment = await razorpay.payments.fetch(
+      razorpay_payment_id
+    );
 
-    await this._orderRepsitory.markOrderAsPaid(order._id!);
-
-    if(order.couponCode){
-      await this._couponRepository.updateUsedCount(order.couponCode)
+    if (payment.order_id !== order.razorpayOrderId) {
+      throw new Error("Payment order mismatch");
     }
 
-    const user = await this._userRepository.findById(order.userId);
-
-    await this._courseRepository.addEnrolledUser(
-      order.courseId.toString(),
-      order.userId.toString()
-    );
-
-    const course = await this._courseRepository.findCourseById(
-      order.courseId?.toString()
-    );
-
-    if (!course || !course.instructor)
-      throw new Error("Course or instructor not found");
-
-    const instructorAmount = order.amount * 0.8;
-    instructorAmount.toFixed(2);
-    const adminCommission = order.amount * 0.2;
-    adminCommission.toFixed(2);
-
-    const courseId =
-      typeof order.courseId === "string"
-        ? order.courseId
-        : (order.courseId as Types.ObjectId).toString();
-
-    await this._walletRepository.creditWallet({
-      ownerType: "instructors",
-      ownerId: course.instructor._id.toString(),
-      courseId: courseId,
-      amount: instructorAmount,
-      description: `Credited for the course named ${course.title} by ${user?.name}`,
-    });
-
-    await this._walletRepository.creditWallet({
-      ownerType: "admin",
-      courseId: courseId,
-      amount: adminCommission,
-      description: `Admin Commission for the course named ${course.title} by ${user?.name}`,
-    });
-
-    await this._notificationRepository.createNotification({
-      receiverId: course.instructor.id.toString(),
-      receiverModel: "Instructor",
-      message: `Your course "${course.title}" was purchased by ${
-        user?.name
-      }. ₹${instructorAmount.toFixed(2)} has been credited to your wallet.`,
-    });
-
-    sendNotificationToUser(
-      course.instructor.id.toString(),
-      "you have new notification"
-    );
-
-    await this._notificationRepository.createNotification({
-      receiverId: user?.id.toString(),
-      receiverModel: "User",
-      message: `Your Purchased course "${course.title}" of rupees ${course.price}`,
-    });
-
-    sendNotificationToUser(user?.id.toString(), "you have new notification");
-
-    const admin = await this._adminRepository.findOneAdmin();
-    if (admin) {
-      await this._notificationRepository.createNotification({
-        receiverId: admin.id,
-        receiverModel: "Admin",
-        message: `The course "${course.title}" was purchased by ${
-          user?.name
-        }. ₹${adminCommission.toFixed(2)} credited to the Admin wallet.`,
-      });
-
-      sendNotificationToUser(admin.id.toString(), "you have new notification");
+    if (payment.status !== "captured") {
+      return {
+        success: false,
+        status: "pending",
+      };
     }
 
-    return { success: true };
+    return await this.processSuccessfulPayment({
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: payment.id,
+      amount: Number(payment.amount),
+      currency: payment.currency,
+    });
   }
-
+  
   async processSuccessfulPayment(
   payment: CapturedPayment
 ): Promise<PaymentResult> {

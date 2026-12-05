@@ -42,15 +42,18 @@ export interface IAuthService {
   createOrder(courseId: string, userId: string,couponCode?:string): Promise<OrderDTO>;
   cancelOrder(orderId:string):Promise<OrderDTO>
   retryPayment(orderId: string,couponCode?:string):Promise<OrderDTO>
-  verifyPayment({
-    razorpay_order_id,
-    razorpay_payment_id,
-    razorpay_signature,
-  }: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }): Promise<{success:boolean}>;
+  verifyPayment(
+    {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    }: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    },
+    userId: string
+  ): Promise<PaymentResult>
   processSuccessfulPayment(payment: CapturedPayment): Promise<PaymentResult>;
   getPreviousOrder(userId:string,courseId:string):Promise<OrderDTO|null>
   updateLectureProgress(userId:string,courseId:string,lectureId:string):Promise<ProgressDTO>
