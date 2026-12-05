@@ -411,7 +411,7 @@ export class AuthService implements IAuthService {
 
     const order = await this._orderRepsitory.getOrderById(orderId);
 
-    if (!order || order.userId.toString() !== userId) {
+    if (!order || order.userId.toString() !== userId.toString()) {
       throw new Error("Order not found");
     }
 
