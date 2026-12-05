@@ -40,7 +40,6 @@ export interface IAuthService {
   getCoursesService(page:number,limit:number,search:string,category:string,minPrice:number,maxPrice:number): Promise<{courses:DisplayCourseDTO[],total:number,totalPages:number}>;
   findCourseByIdService(courseId: string,userId:string): Promise<{ course: CourseDTO; isEnrolled: boolean }>;
   createOrder(courseId: string, userId: string,couponCode?:string): Promise<OrderDTO>;
-  cancelOrder(orderId:string):Promise<OrderDTO>
   retryPayment(orderId: string,couponCode?:string):Promise<OrderDTO>
   verifyPayment(
     {

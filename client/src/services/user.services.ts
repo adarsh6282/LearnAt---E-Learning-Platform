@@ -127,12 +127,8 @@ export const CreateOrderS = async (courseId: string,couponCode?:string) => {
   return await api.post<IOrder>("/users/orders", { courseId,couponCode });
 };
 
-export const cancelOrderS = async(orderId:string)=>{
-  return await api.put(`/users/cancel-order/${orderId}`)
-}
-
-export const RetryPaymentS=async(orderId:string,couponCode?:string)=>{
-  return await api.put(`/users/retrypayment/${orderId}`,{couponCode})
+export const RetryPaymentS=async(orderId:string)=>{
+  return await api.put(`/users/retrypayment/${orderId}`)
 }
 
 export const verifyResS = async (data: {

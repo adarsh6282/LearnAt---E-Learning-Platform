@@ -342,10 +342,12 @@ export class AuthService implements IAuthService {
       throw new Error("Course dont't exist");
     }
 
-    const existing = await this._orderRepsitory.findExistingOrder({
+    const existing =await this._orderRepsitory.findExistingOrder({
       userId,
       courseId,
-      status: { $in: ["created", "paid"] },
+      status: {
+        $in: ["created", "paid", "failed"],
+      },
     });
 
     if (existing) {
@@ -402,86 +404,64 @@ export class AuthService implements IAuthService {
     return toOrderDTO(order);
   }
 
-  async cancelOrder(orderId: string): Promise<OrderDTO> {
+  async retryPayment(
+    orderId: string,
+    userId: string
+  ): Promise<OrderDTO> {
+
     const order = await this._orderRepsitory.getOrderById(orderId);
-    if (!order) throw new Error("Order not found");
 
-    if (order.status === "paid") throw new Error("Cannot cancel a paid order");
-
-    const course = await this._courseRepository.findCourseById(
-      order.courseId.toString()
-    );
-    if (!course) throw new Error("Course not found");
-
-    const updated = await this._orderRepsitory.cancelOrder(
-      orderId,
-      "failed",
-      "",
-      order.amount,
-      0
-    );
-    if (!updated) {
-      throw new Error("failed to update the order");
-    }
-    return toOrderDTO(updated);
-  }
-
-  async retryPayment(orderId: string,couponCode?:string): Promise<OrderDTO> {
-    const existingOrder = await this._orderRepsitory.getOrderById(orderId);
-    if (!existingOrder) {
+    if (!order || order.userId.toString() !== userId) {
       throw new Error("Order not found");
     }
-    if (existingOrder.status === "paid") {
+
+    if (order.status === "paid") {
       throw new Error("Order already paid");
     }
-    const course = await this._courseRepository.findCourseById(
-      existingOrder.courseId.toString()
-    );
-    if (!course) throw new Error("Course not found");
 
-    const originalAmount = course.price;
-    let finalAmount = course.price
-    let appliedCoupon=null
-
-    if(couponCode){
-      const coupon = await this._couponRepository.findCouponByCode(couponCode);
-      if (!coupon) throw new Error("Coupon is no longer valid");
-
-      if (coupon.courseId.toString() !== course._id.toString())
-        throw new Error("Coupon does not belong to this course");
-
-      if (coupon.expiresAt < new Date()) throw new Error("Coupon has expired");
-
-      if (coupon.usedCount >= coupon.maxUses)
-        throw new Error("Coupon usage limit reached");
-
-      const discountAmount = (finalAmount * coupon.discount) / 100;
-      finalAmount = Math.round(finalAmount - discountAmount);
-
-      appliedCoupon=coupon
+    if (!order.razorpayOrderId) {
+      throw new Error("Razorpay order ID missing");
     }
 
-    const razorPayOrder = await razorpay.orders.create({
-      amount: finalAmount * 100,
-      currency: "INR",
-      receipt: `receipt_${Date.now()}`,
-    });
-
-    const updatedOrder = await this._orderRepsitory.updateOrderForRetry(
-      existingOrder._id!.toString(),
-      {
-        razorpayOrderId: razorPayOrder.id,
-        couponCode:appliedCoupon?.code||"",
-        discountAmount: finalAmount,
-        amount:originalAmount,
-        status: "created",
-      }
+    const payments = await razorpay.orders.fetchPayments(
+      order.razorpayOrderId
     );
 
-    if (!updatedOrder) {
-      throw new Error("failed to retry the order");
+    const capturedPayment = payments.items.find(
+      (payment) => payment.status === "captured"
+    );
+
+    if (capturedPayment) {
+
+      await this.processSuccessfulPayment({
+        razorpayOrderId: order.razorpayOrderId,
+        razorpayPaymentId: capturedPayment.id,
+        amount: Number(capturedPayment.amount),
+        currency: capturedPayment.currency,
+      });
+
+      throw new Error("Order already paid");
     }
-    return toOrderDTO(updatedOrder);
+
+    const pendingPayment = payments.items.some(
+      (payment) =>
+        payment.status === "authorized" ||
+        payment.status === "created"
+    );
+
+    if (pendingPayment) {
+      throw new Error("Payment confirmation pending");
+    }
+
+    const razorpayOrder = await razorpay.orders.fetch(
+      order.razorpayOrderId
+    );
+
+    if (razorpayOrder.status === "paid") {
+      throw new Error("Payment confirmation pending");
+    }
+
+    return toOrderDTO(order);
   }
 
   async verifyPayment(

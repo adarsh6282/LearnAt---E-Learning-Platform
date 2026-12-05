@@ -15,7 +15,6 @@ import { loadRazorpayScript } from "../../utils/loadRazorpay";
 import { errorToast, successToast } from "../../components/Toast";
 import type { CourseViewType } from "../../types/user.types";
 import {
-  cancelOrderS,
   CreateOrderS,
   fetchProgress,
   getCouponsByCourseS,
@@ -147,15 +146,7 @@ const CourseDetail: React.FC = () => {
         },
         modal: {
           ondismiss: async function () {
-            try {
-              await cancelOrderS(order._id!);
-              setSelectedCoupon(null);
-              setDiscountedPrice(null);
-              errorToast("Payment cancelled by user.");
-              await fetchCourse();
-            } catch (err) {
-              console.error("Error cancelling order", err);
-            }
+            await fetchCourse();
           },
         },
       };
@@ -178,8 +169,7 @@ const CourseDetail: React.FC = () => {
 
     try {
       const { data: order } = await RetryPaymentS(
-        orderId,
-        selectedCoupon?.code,
+        orderId
       );
 
       const options = {
@@ -214,15 +204,7 @@ const CourseDetail: React.FC = () => {
         },
         modal: {
           ondismiss: async function () {
-            try {
-              await cancelOrderS(order._id);
-              setSelectedCoupon(null);
-              setDiscountedPrice(null);
-              errorToast("Retry payment cancelled by user.");
-              await fetchCourse();
-            } catch (err) {
-              console.error("Error cancelling retry order", err);
-            }
+            await fetchCourse();
           },
         },
       };
