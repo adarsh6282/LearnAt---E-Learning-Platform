@@ -1,4 +1,4 @@
-import { Types } from "mongoose";
+import { ClientSession, Types } from "mongoose";
 import { IOrder } from "../../models/interfaces/order.interface";
 import { IEnrollment } from "../../types/enrollment.types";
 import {
@@ -11,8 +11,13 @@ export interface IOrderRepository {
   getOrderById(orderId:string):Promise<IOrder|null>
   cancelOrder(orderId:string,status:string,couponCode:string,amount:number,discountamount:number):Promise<IOrder|null>
   markOrderAsPaid(orderId: string|Types.ObjectId): Promise<IOrder | null>;
+  markOrderAsPaidOnce(
+  razorpayOrderId: string,
+  razorpayPaymentId: string,
+  session: ClientSession
+): Promise<IOrder | null>;
   getPreviousOrder(userId:string,courseId:string):Promise<IOrder|null>
-  getOrderByRazorpayId(razorpayOrderId: string): Promise<IOrder | null>;
+  getOrderByRazorpayId(razorpayOrderId: string,session?: ClientSession): Promise<IOrder | null>;
   updateOrderForRetry(orderId:string,updateFields:Partial<IOrder>):Promise<IOrder|null>
   isUserEnrolled(courseId: string, userId: string): Promise<boolean>;
   getEnrollmentsByInstructor(

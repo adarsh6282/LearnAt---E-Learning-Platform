@@ -86,10 +86,15 @@ class CourseRepository extends base_repository_1.BaseRepository {
         const totalPages = Math.ceil(total / limit);
         return { courses, total, totalPages };
     }
-    async addEnrolledUser(courseId, userId) {
-        return await courseModel_1.default.findByIdAndUpdate(courseId, {
-            $addToSet: { enrolledStudents: userId },
-        });
+    async addEnrolledUser(courseId, userId, session) {
+        const result = await courseModel_1.default.findByIdAndUpdate(courseId, {
+            $addToSet: {
+                enrolledStudents: userId,
+            },
+        }, { session });
+        if (!result) {
+            throw new Error("Failed to enroll student");
+        }
     }
     async updateCourseStatus(courseId, isActive) {
         return await this.model.findByIdAndUpdate(courseId, { isActive }, { new: true });

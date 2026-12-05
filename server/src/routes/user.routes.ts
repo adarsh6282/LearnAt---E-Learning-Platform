@@ -44,7 +44,6 @@ router.post(
   authRole(["user"]),
   authController.buyCourse.bind(authController)
 );
-router.put(USER_ROUTES.CANCEL_ORDER,authRole(["user"]),authController.cancelOrder.bind(authController))
 router.get(USER_ROUTES.COURSE_ORDER,authRole(["user"]),authController.getPreviousOrder.bind(authController))
 router.put(USER_ROUTES.RETRY_PAYMENT,authRole(["user"]),authController.retryPayment.bind(authController))
 router.post(

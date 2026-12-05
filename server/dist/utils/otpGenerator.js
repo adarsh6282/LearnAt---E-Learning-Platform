@@ -3,8 +3,8 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.otpExpiry = void 0;
 exports.default = generateOtp;
+exports.generateOtpExpiry = generateOtpExpiry;
 const otp_generator_1 = __importDefault(require("otp-generator"));
 function generateOtp() {
     const otp = otp_generator_1.default.generate(6, {
@@ -15,4 +15,6 @@ function generateOtp() {
     });
     return otp;
 }
-exports.otpExpiry = new Date(Date.now() + 5 * 60 * 1000);
+function generateOtpExpiry() {
+    return new Date(Date.now() + 5 * 60 * 1000);
+}

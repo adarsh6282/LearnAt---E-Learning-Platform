@@ -1,3 +1,4 @@
+import { ClientSession } from "mongoose";
 import { INotification } from "../../models/interfaces/notification.interface";
 
 export interface INotificationRepository {
@@ -5,7 +6,7 @@ export interface INotificationRepository {
     receiverId: string;
     receiverModel: "User" | "Instructor" | "Admin";
     message: string;
-  }): Promise<INotification | null>;
+  },session?:ClientSession): Promise<INotification | null>;
   getAllNotifications(userId:string):Promise<INotification[]>
   updateNotification(notificationId:string):Promise<INotification|null>
 }

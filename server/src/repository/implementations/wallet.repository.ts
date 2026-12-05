@@ -1,41 +1,62 @@
 import { IWallet } from "../../models/interfaces/wallet.interface";
 import { IWalletRepository } from "../interfaces/wallet.interface";
 import Wallet from "../../models/implementations/walletModel";
-import mongoose, { Types } from "mongoose";
+import mongoose, { ClientSession, Types } from "mongoose";
 import { ITransaction } from "../../models/interfaces/wallet.interface";
 
 export class WalletRepository implements IWalletRepository {
-  async creditWallet({
+async creditWallet(
+  data: {
+    ownerType: "instructors" | "admin";
+    ownerId?: string;
+    courseId: string;
+    amount: number;
+    description: string;
+  },
+  session?: ClientSession
+): Promise<void> {
+
+  const {
     ownerType,
     ownerId,
-    amount,
     courseId,
+    amount,
     description,
-  }: {
-    ownerType: "instructors" | "admin";
-    ownerId: string | Types.ObjectId;
-    amount: number;
-    courseId: string;
-    description: string;
-  }): Promise<IWallet | null> {
-    const query =
-      ownerType === "admin" ? { ownerType } : { ownerType, ownerId };
-    return await Wallet.findOneAndUpdate(
-      query,
-      {
-        $inc: { balance: amount },
-        $push: {
-          transactions: {
-            type: "credit",
-            amount,
-            courseId,
-            description,
-          },
+  } = data;
+
+  if (ownerType === "instructors" && !ownerId) {
+    throw new Error("Instructor ID is required");
+  }
+
+  const query =
+    ownerType === "admin"
+      ? { ownerType }
+      : { ownerType, ownerId };
+
+  const wallet = await Wallet.findOneAndUpdate(
+    query,
+    {
+      $inc: { balance: amount },
+      $push: {
+        transactions: {
+          type: "credit",
+          amount,
+          courseId,
+          description,
         },
       },
-      { upsert: true, new: true }
-    );
+    },
+    {
+      new: true,
+      upsert: true,
+      session,
+    }
+  );
+
+  if (!wallet) {
+    throw new Error("Failed to credit wallet");
   }
+}
 
   async findWalletOfInstructor(
     InstructorId:string,

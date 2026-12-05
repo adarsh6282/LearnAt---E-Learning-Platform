@@ -50,7 +50,7 @@ const category_mapper_1 = require("../../Mappers/category.mapper");
 const user_mapper_1 = require("../../Mappers/user.mapper");
 const quiz_mapper_1 = require("../../Mappers/quiz.mapper");
 class InstructorAuthSerivce {
-    constructor(_instructorAuthRepository, _otpRepository, _adminRepository, _userRepository, _courseRepository, _reviewRepository, _orderRepository, _walletRepository, _categoryRepository, _notificationRepository, _quizRepository) {
+    constructor(_instructorAuthRepository, _otpRepository, _adminRepository, _userRepository, _courseRepository, _reviewRepository, _orderRepository, _walletRepository, _categoryRepository, _notificationRepository, _quizRepository, _couponRepository) {
         this._instructorAuthRepository = _instructorAuthRepository;
         this._otpRepository = _otpRepository;
         this._adminRepository = _adminRepository;
@@ -62,6 +62,7 @@ class InstructorAuthSerivce {
         this._categoryRepository = _categoryRepository;
         this._notificationRepository = _notificationRepository;
         this._quizRepository = _quizRepository;
+        this._couponRepository = _couponRepository;
     }
     async registerInstructor(email) {
         const existingAdmin = await this._adminRepository.findAdminByEmail(email);
@@ -77,10 +78,11 @@ class InstructorAuthSerivce {
             throw new Error("Instructor already exists");
         }
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -148,10 +150,11 @@ class InstructorAuthSerivce {
             throw new Error("No Instructor found");
         }
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -185,10 +188,11 @@ class InstructorAuthSerivce {
             throw new Error("NO instructor found");
         }
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -358,6 +362,41 @@ class InstructorAuthSerivce {
             throw new Error("No quiz found");
         }
         return (0, quiz_mapper_1.toQuizDTO)(quiz);
+    }
+    async addCoupon(code, discount, expiresAt, maxUses, courseId, instructorId) {
+        if (!code || !discount || !expiresAt || !maxUses) {
+            throw new Error("All fields are required");
+        }
+        const discountNum = Number(discount);
+        if (isNaN(discountNum) || discountNum <= 0 || discountNum > 100) {
+            throw new Error("Discount must be between 1 and 100");
+        }
+        const maxUsesNum = Number(maxUses);
+        if (isNaN(maxUsesNum) || maxUsesNum < 1) {
+            throw new Error("Max uses must be at least 1");
+        }
+        const expiryDate = new Date(expiresAt);
+        if (expiryDate < new Date()) {
+            throw new Error("Expiry date must be in the future");
+        }
+        const existing = await this._couponRepository.findCouponByCode(code);
+        if (existing) {
+            throw new Error("Coupon code already exists");
+        }
+        return await this._couponRepository.addCoupon(courseId, code, discountNum, expiryDate, maxUsesNum, instructorId);
+    }
+    async getCouponsForInstructors(instructorId) {
+        const coupons = await this._couponRepository.getCouponsForInstructors(instructorId);
+        return coupons;
+    }
+    async updateCoupon(id, instructorId, code, discount, expiresAt, maxUses) {
+        const coupon = await this._couponRepository.findCouponById(id);
+        if (!coupon)
+            throw new Error("No Coupon exist");
+        if (coupon.instructorId.toString() !== instructorId.toString()) {
+            throw new Error("Not authorized to update");
+        }
+        return await this._couponRepository.updateCoupon(id, code, Number(discount), expiresAt, Number(maxUses));
     }
 }
 exports.InstructorAuthSerivce = InstructorAuthSerivce;

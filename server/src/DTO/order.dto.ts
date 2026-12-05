@@ -8,6 +8,7 @@ export interface OrderDTO {
   razorpayPaymentId?: string;
   razorpaySignature?: string;
   amount: number;
+  payableAmount: number;
   status: "created" | "paid" | "failed";
   currency?: string;
 }

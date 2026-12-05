@@ -6,8 +6,9 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.NotificationRepository = void 0;
 const notificationModel_1 = __importDefault(require("../../models/implementations/notificationModel"));
 class NotificationRepository {
-    async createNotification(data) {
-        return await notificationModel_1.default.create(data);
+    async createNotification(data, session) {
+        const [notification] = await notificationModel_1.default.create([data], { session });
+        return notification;
     }
     async getAllNotifications(userId) {
         return await notificationModel_1.default.find({ receiverId: userId }).sort({ createdAt: -1 });

@@ -8,6 +8,8 @@ export interface IOrder {
   razorpayPaymentId?: string;
   razorpaySignature?: string;
   amount: number;
+  payableAmount: number;
+  paidAt?: Date;
   status: "created" | "paid" | "failed";
   couponCode?:string
   discountAmount?:number

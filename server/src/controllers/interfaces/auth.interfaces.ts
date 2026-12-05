@@ -14,7 +14,6 @@ export interface IAuthController{
     getCourses(req:Request,res:Response):Promise<void>,
     findCourseById(req:Request,res:Response):Promise<void>,
     buyCourse(req:Request,res:Response):Promise<void>,
-    cancelOrder(req:Request,res:Response):Promise<void>,
     verifyOrder(req:Request,res:Response):Promise<void>,
     retryPayment(req:Request,res:Response):Promise<void>,
     getPreviousOrder(req:Request,res:Response):Promise<void>,

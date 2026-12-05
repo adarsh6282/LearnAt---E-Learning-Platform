@@ -9,6 +9,7 @@ import { IComplaint } from "../../models/interfaces/complaint.interface";
 import { ICoupon } from "../../models/interfaces/coupon.interface";
 import { IQuiz } from "../../models/interfaces/quiz.interface";
 import { IPurchase, PurchasedCourse } from "../../repository/implementations/order.repository";
+import { CapturedPayment, PaymentResult } from "../../types/payments.types";
 
 export interface IAuthService {
   registerUser(email: string): Promise<void>;
@@ -39,17 +40,20 @@ export interface IAuthService {
   getCoursesService(page:number,limit:number,search:string,category:string,minPrice:number,maxPrice:number): Promise<{courses:DisplayCourseDTO[],total:number,totalPages:number}>;
   findCourseByIdService(courseId: string,userId:string): Promise<{ course: CourseDTO; isEnrolled: boolean }>;
   createOrder(courseId: string, userId: string,couponCode?:string): Promise<OrderDTO>;
-  cancelOrder(orderId:string):Promise<OrderDTO>
   retryPayment(orderId: string,couponCode?:string):Promise<OrderDTO>
-  verifyPayment({
-    razorpay_order_id,
-    razorpay_payment_id,
-    razorpay_signature,
-  }: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }): Promise<{success:boolean}>;
+  verifyPayment(
+    {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    }: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    },
+    userId: string
+  ): Promise<PaymentResult>
+  processSuccessfulPayment(payment: CapturedPayment): Promise<PaymentResult>;
   getPreviousOrder(userId:string,courseId:string):Promise<OrderDTO|null>
   updateLectureProgress(userId:string,courseId:string,lectureId:string):Promise<ProgressDTO>
   getUserCourseProgress(userId: string, courseId: string): Promise<ProgressDTO>,

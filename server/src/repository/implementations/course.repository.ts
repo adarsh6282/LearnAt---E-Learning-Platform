@@ -2,7 +2,7 @@ import { ICourse } from "../../models/interfaces/course.interface";
 import { ICourseRepository } from "../interfaces/course.interface";
 import Course from "../../models/implementations/courseModel";
 import { BaseRepository } from "../base.repository";
-import { FilterQuery, Types } from "mongoose";
+import { ClientSession, FilterQuery, Types } from "mongoose";
 
 export class CourseRepository
   extends BaseRepository<ICourse>
@@ -123,13 +123,25 @@ export class CourseRepository
   }
 
   async addEnrolledUser(
-    courseId: string,
-    userId: string
-  ): Promise<ICourse | null> {
-    return await Course.findByIdAndUpdate(courseId, {
-      $addToSet: { enrolledStudents: userId },
-    });
+  courseId: string,
+  userId: string,
+  session?: ClientSession
+): Promise<void> {
+
+  const result = await Course.findByIdAndUpdate(
+    courseId,
+    {
+      $addToSet: {
+        enrolledStudents: userId,
+      },
+    },
+    { session }
+  );
+
+  if (!result) {
+    throw new Error("Failed to enroll student");
   }
+}
 
   async updateCourseStatus(
     courseId: string,

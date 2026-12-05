@@ -16,6 +16,7 @@ class OrderRepository {
             courseId: plainOrder.courseId.toString(),
             userId: plainOrder.userId.toString(),
             amount: Number(plainOrder.amount),
+            payableAmount: Number(plainOrder.payableAmount),
             status: plainOrder.status,
             razorpayOrderId: plainOrder.razorpayOrderId?.toString(),
             razorpayPaymentId: plainOrder.razorpayPaymentId?.toString(),
@@ -23,20 +24,29 @@ class OrderRepository {
             createdAt: plainOrder.createdAt,
         };
     }
+    async markOrderAsPaidOnce(razorpayOrderId, razorpayPaymentId, session) {
+        return await orderModel_1.default.findOneAndUpdate({
+            razorpayOrderId,
+            status: { $in: ["created", "failed"] },
+        }, {
+            $set: {
+                status: "paid",
+                razorpayPaymentId,
+                paidAt: new Date(),
+            },
+        }, {
+            new: true,
+            session,
+        });
+    }
     async getOrderById(orderId) {
         return await orderModel_1.default.findById(orderId);
     }
-    async cancelOrder(orderId, status) {
-        return await orderModel_1.default.findByIdAndUpdate(orderId, { status: status }, { new: true });
+    async cancelOrder(orderId, status, couponCode, amount, discountamount) {
+        return await orderModel_1.default.findByIdAndUpdate(orderId, { status: status, couponCode: couponCode, amount: amount, discountAmount: discountamount }, { new: true });
     }
-    async updateOrderForRetry(orderId, newRazorpayOrderId) {
-        return await orderModel_1.default.findByIdAndUpdate(orderId, {
-            $set: {
-                razorpayOrderId: newRazorpayOrderId,
-                status: "created",
-                updatedAt: new Date(),
-            },
-        }, { new: true });
+    async updateOrderForRetry(orderId, updateFields) {
+        return await orderModel_1.default.findByIdAndUpdate(orderId, updateFields, { new: true });
     }
     async getPreviousOrder(userId, courseId) {
         return await orderModel_1.default.findOne({ userId, courseId });
@@ -44,8 +54,8 @@ class OrderRepository {
     async markOrderAsPaid(orderId) {
         return await orderModel_1.default.findByIdAndUpdate(orderId, { status: "paid" });
     }
-    async getOrderByRazorpayId(razorpayOrderId) {
-        return await orderModel_1.default.findOne({ razorpayOrderId });
+    async getOrderByRazorpayId(razorpayOrderId, session) {
+        return await orderModel_1.default.findOne({ razorpayOrderId }, null, { session });
     }
     async isUserEnrolled(courseId, userId) {
         const order = await orderModel_1.default.findOne({

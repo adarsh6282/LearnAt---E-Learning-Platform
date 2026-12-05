@@ -13,7 +13,7 @@ import { ICourseRepository } from "../../repository/interfaces/course.interface"
 import razorpay from "../../config/razorpay.config";
 import { IOrderRepository } from "../../repository/interfaces/order.interace";
 import crypto from "crypto";
-import { Types } from "mongoose";
+import mongoose, { Types } from "mongoose";
 import { IProgressRepository } from "../../repository/interfaces/progress.interface";
 import { IWalletRepository } from "../../repository/interfaces/wallet.interface";
 import { IComplaintRepository } from "../../repository/interfaces/complaint.interface";
@@ -54,6 +54,7 @@ import { ILiveSessionRepository } from "../../repository/interfaces/livesession.
 import { ICoupon } from "../../models/interfaces/coupon.interface";
 import { ICouponRepository } from "../../repository/interfaces/coupon.interface";
 import { IReviewRepository } from "../../repository/interfaces/review.interface";
+import { CapturedPayment, PaymentResult } from "../../types/payments.types";
 
 export class AuthService implements IAuthService {
   constructor(
@@ -341,10 +342,12 @@ export class AuthService implements IAuthService {
       throw new Error("Course dont't exist");
     }
 
-    const existing = await this._orderRepsitory.findExistingOrder({
+    const existing =await this._orderRepsitory.findExistingOrder({
       userId,
       courseId,
-      status: { $in: ["created", "paid"] },
+      status: {
+        $in: ["created", "paid", "failed"],
+      },
     });
 
     if (existing) {
@@ -387,6 +390,7 @@ export class AuthService implements IAuthService {
       courseId,
       amount: originalAmount,
       discountAmount: finalAmount,
+      payableAmount: finalAmount * 100,
       currency: "INR",
       razorpayOrderId: razorpayOrder.id,
       status: "created",
@@ -400,192 +404,302 @@ export class AuthService implements IAuthService {
     return toOrderDTO(order);
   }
 
-  async cancelOrder(orderId: string): Promise<OrderDTO> {
+  async retryPayment(
+    orderId: string,
+    userId: string
+  ): Promise<OrderDTO> {
+
     const order = await this._orderRepsitory.getOrderById(orderId);
-    if (!order) throw new Error("Order not found");
 
-    if (order.status === "paid") throw new Error("Cannot cancel a paid order");
-
-    const course = await this._courseRepository.findCourseById(
-      order.courseId.toString()
-    );
-    if (!course) throw new Error("Course not found");
-
-    const updated = await this._orderRepsitory.cancelOrder(
-      orderId,
-      "failed",
-      "",
-      order.amount,
-      0
-    );
-    if (!updated) {
-      throw new Error("failed to update the order");
-    }
-    return toOrderDTO(updated);
-  }
-
-  async retryPayment(orderId: string,couponCode?:string): Promise<OrderDTO> {
-    const existingOrder = await this._orderRepsitory.getOrderById(orderId);
-    if (!existingOrder) {
+    if (!order || order.userId.toString() !== userId.toString()) {
       throw new Error("Order not found");
     }
-    if (existingOrder.status === "paid") {
+
+    if (order.status === "paid") {
       throw new Error("Order already paid");
     }
-    const course = await this._courseRepository.findCourseById(
-      existingOrder.courseId.toString()
-    );
-    if (!course) throw new Error("Course not found");
 
-    const originalAmount = course.price;
-    let finalAmount = course.price
-    let appliedCoupon=null
-
-    if(couponCode){
-      const coupon = await this._couponRepository.findCouponByCode(couponCode);
-      if (!coupon) throw new Error("Coupon is no longer valid");
-
-      if (coupon.courseId.toString() !== course._id.toString())
-        throw new Error("Coupon does not belong to this course");
-
-      if (coupon.expiresAt < new Date()) throw new Error("Coupon has expired");
-
-      if (coupon.usedCount >= coupon.maxUses)
-        throw new Error("Coupon usage limit reached");
-
-      const discountAmount = (finalAmount * coupon.discount) / 100;
-      finalAmount = Math.round(finalAmount - discountAmount);
-
-      appliedCoupon=coupon
+    if (!order.razorpayOrderId) {
+      throw new Error("Razorpay order ID missing");
     }
 
-    const razorPayOrder = await razorpay.orders.create({
-      amount: finalAmount * 100,
-      currency: "INR",
-      receipt: `receipt_${Date.now()}`,
-    });
-
-    const updatedOrder = await this._orderRepsitory.updateOrderForRetry(
-      existingOrder._id!.toString(),
-      {
-        razorpayOrderId: razorPayOrder.id,
-        couponCode:appliedCoupon?.code||"",
-        discountAmount: finalAmount,
-        amount:originalAmount,
-        status: "created",
-      }
+    const payments = await razorpay.orders.fetchPayments(
+      order.razorpayOrderId
     );
 
-    if (!updatedOrder) {
-      throw new Error("failed to retry the order");
+    const capturedPayment = payments.items.find(
+      (payment) => payment.status === "captured"
+    );
+
+    if (capturedPayment) {
+
+      await this.processSuccessfulPayment({
+        razorpayOrderId: order.razorpayOrderId,
+        razorpayPaymentId: capturedPayment.id,
+        amount: Number(capturedPayment.amount),
+        currency: capturedPayment.currency,
+      });
+
+      throw new Error("Order already paid");
     }
-    return toOrderDTO(updatedOrder);
+
+    const pendingPayment = payments.items.some(
+      (payment) =>
+        payment.status === "authorized" ||
+        payment.status === "created"
+    );
+
+    if (pendingPayment) {
+      throw new Error("Payment confirmation pending");
+    }
+
+    const razorpayOrder = await razorpay.orders.fetch(
+      order.razorpayOrderId
+    );
+
+    if (razorpayOrder.status === "paid") {
+      throw new Error("Payment confirmation pending");
+    }
+
+    return toOrderDTO(order);
   }
 
-  async verifyPayment({
-    razorpay_order_id,
-    razorpay_payment_id,
-    razorpay_signature,
-  }: {
-    razorpay_order_id: string;
-    razorpay_payment_id: string;
-    razorpay_signature: string;
-  }): Promise<{ success: boolean }> {
-    const body = razorpay_order_id + "|" + razorpay_payment_id;
+  async verifyPayment(
+    {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    }: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    },
+    userId: string
+  ): Promise<PaymentResult> {
+
+    const order =
+      await this._orderRepsitory.getOrderByRazorpayId(
+        razorpay_order_id
+      );
+
+    if (!order || order.userId.toString() !== userId.toString()) {
+      throw new Error("Order not found");
+    }
+
+    const body =
+      order.razorpayOrderId + "|" + razorpay_payment_id;
+
     const expectedSignature = crypto
       .createHmac("sha256", process.env.RAZORPAY_SECRET!)
       .update(body)
-      .digest("hex");
+      .digest();
 
-    if (expectedSignature !== razorpay_signature) {
+    if (
+      !/^[a-f0-9]{64}$/i.test(razorpay_signature) ||
+      !crypto.timingSafeEqual(
+        expectedSignature,
+        Buffer.from(razorpay_signature, "hex")
+      )
+    ) {
       throw new Error("Invalid signature");
     }
 
-    const order =
-      await this._orderRepsitory.getOrderByRazorpayId(razorpay_order_id);
-    if (!order) throw new Error("Order not found");
+    const payment = await razorpay.payments.fetch(
+      razorpay_payment_id
+    );
 
-    await this._orderRepsitory.markOrderAsPaid(order._id!);
-
-    if(order.couponCode){
-      await this._couponRepository.updateUsedCount(order.couponCode)
+    if (payment.order_id !== order.razorpayOrderId) {
+      throw new Error("Payment order mismatch");
     }
 
-    const user = await this._userRepository.findById(order.userId);
-
-    await this._courseRepository.addEnrolledUser(
-      order.courseId.toString(),
-      order.userId.toString()
-    );
-
-    const course = await this._courseRepository.findCourseById(
-      order.courseId?.toString()
-    );
-
-    if (!course || !course.instructor)
-      throw new Error("Course or instructor not found");
-
-    const instructorAmount = order.amount * 0.8;
-    instructorAmount.toFixed(2);
-    const adminCommission = order.amount * 0.2;
-    adminCommission.toFixed(2);
-
-    const courseId =
-      typeof order.courseId === "string"
-        ? order.courseId
-        : (order.courseId as Types.ObjectId).toString();
-
-    await this._walletRepository.creditWallet({
-      ownerType: "instructors",
-      ownerId: course.instructor._id.toString(),
-      courseId: courseId,
-      amount: instructorAmount,
-      description: `Credited for the course named ${course.title} by ${user?.name}`,
-    });
-
-    await this._walletRepository.creditWallet({
-      ownerType: "admin",
-      courseId: courseId,
-      amount: adminCommission,
-      description: `Admin Commission for the course named ${course.title} by ${user?.name}`,
-    });
-
-    await this._notificationRepository.createNotification({
-      receiverId: course.instructor.id.toString(),
-      receiverModel: "Instructor",
-      message: `Your course "${course.title}" was purchased by ${
-        user?.name
-      }. ₹${instructorAmount.toFixed(2)} has been credited to your wallet.`,
-    });
-
-    sendNotificationToUser(
-      course.instructor.id.toString(),
-      "you have new notification"
-    );
-
-    await this._notificationRepository.createNotification({
-      receiverId: user?.id.toString(),
-      receiverModel: "User",
-      message: `Your Purchased course "${course.title}" of rupees ${course.price}`,
-    });
-
-    sendNotificationToUser(user?.id.toString(), "you have new notification");
-
-    const admin = await this._adminRepository.findOneAdmin();
-    if (admin) {
-      await this._notificationRepository.createNotification({
-        receiverId: admin.id,
-        receiverModel: "Admin",
-        message: `The course "${course.title}" was purchased by ${
-          user?.name
-        }. ₹${adminCommission.toFixed(2)} credited to the Admin wallet.`,
-      });
-
-      sendNotificationToUser(admin.id.toString(), "you have new notification");
+    if (payment.status !== "captured") {
+      return {
+        success: false,
+        status: "pending",
+      };
     }
 
-    return { success: true };
+    return await this.processSuccessfulPayment({
+      razorpayOrderId: razorpay_order_id,
+      razorpayPaymentId: payment.id,
+      amount: Number(payment.amount),
+      currency: payment.currency,
+    });
   }
+  
+  async processSuccessfulPayment(
+  payment: CapturedPayment
+): Promise<PaymentResult> {
+
+  const receiverIds = await mongoose.connection.transaction(
+    async (session): Promise<string[]> => {
+
+      const order =
+        await this._orderRepsitory.getOrderByRazorpayId(
+          payment.razorpayOrderId,
+          session
+        );
+
+      if (!order) {
+        throw new Error("Order not found");
+      }
+
+      if (
+        !Number.isSafeInteger(payment.amount) ||
+        payment.amount <= 0 ||
+        order.payableAmount !== payment.amount ||
+        order.currency !== payment.currency
+      ) {
+        throw new Error("Payment amount or currency mismatch");
+      }
+
+      if (order.status === "paid") {
+
+        if (
+          order.razorpayPaymentId !== payment.razorpayPaymentId
+        ) {
+          throw new Error("Payment ID mismatch");
+        }
+
+        return [];
+      }
+
+      const updatedOrder =
+        await this._orderRepsitory.markOrderAsPaidOnce(
+          payment.razorpayOrderId,
+          payment.razorpayPaymentId,
+          session
+        );
+
+      if (!updatedOrder) {
+        throw new Error("Unable to process order");
+      }
+
+      const course =
+        await this._courseRepository.findCourseById(
+          order.courseId.toString(),
+          session
+        );
+
+      if (!course || !course.instructor) {
+        throw new Error("Course or instructor not found");
+      }
+
+      const courseId = order.courseId.toString();
+      const userId = order.userId.toString();
+      const instructorId = course.instructor._id.toString();
+
+      if (order.couponCode) {
+        await this._couponRepository.updateUsedCount(
+          order.couponCode,
+          session
+        );
+      }
+
+      await this._courseRepository.addEnrolledUser(
+        courseId,
+        userId,
+        session
+      );
+
+      const instructorPaise = Math.round(
+        payment.amount * 0.8
+      );
+
+      const adminPaise =
+        payment.amount - instructorPaise;
+
+      const instructorAmount = instructorPaise / 100;
+      const adminCommission = adminPaise / 100;
+
+      await this._walletRepository.creditWallet(
+        {
+          ownerType: "instructors",
+          ownerId: instructorId,
+          courseId,
+          amount: instructorAmount,
+          description: `Payment for ${course.title}`,
+        },
+        session
+      );
+
+      await this._walletRepository.creditWallet(
+        {
+          ownerType: "admin",
+          courseId,
+          amount: adminCommission,
+          description: `Commission for ${course.title}`,
+        },
+        session
+      );
+
+      const instructorNotification =
+        await this._notificationRepository.createNotification(
+          {
+            receiverId: instructorId,
+            receiverModel: "Instructor",
+            message: `Your course "${course.title}" was purchased. ₹${instructorAmount} credited.`,
+          },
+          session
+        );
+
+      const userNotification =
+        await this._notificationRepository.createNotification(
+          {
+            receiverId: userId,
+            receiverModel: "User",
+            message: `You successfully purchased "${course.title}".`,
+          },
+          session
+        );
+
+      if (!instructorNotification || !userNotification) {
+        throw new Error("Failed to create notifications");
+      }
+
+      const recipients = [instructorId, userId];
+
+      const admin =
+        await this._adminRepository.findOneAdmin();
+
+      if (admin) {
+        const notification =
+          await this._notificationRepository.createNotification(
+            {
+              receiverId: admin.id.toString(),
+              receiverModel: "Admin",
+              message: `₹${adminCommission} credited for ${course.title}.`,
+            },
+            session
+          );
+
+        if (!notification) {
+          throw new Error("Failed to create admin notification");
+        }
+
+        recipients.push(admin.id.toString());
+      }
+
+      return recipients;
+    }
+  );
+
+  for (const receiverId of receiverIds) {
+    try {
+      sendNotificationToUser(
+        receiverId,
+        "you have new notification"
+      );
+    } catch (error) {
+      console.error("Socket notification failed", error);
+    }
+  }
+
+  return {
+    success: true,
+    status: "paid",
+  };
+}
 
   async getPreviousOrder(
     userId: string,

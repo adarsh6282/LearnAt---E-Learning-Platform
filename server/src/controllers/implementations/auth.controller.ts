@@ -307,24 +307,42 @@ export class Authcontroller implements IAuthController {
     }
   }
 
-  async cancelOrder(req: Request, res: Response): Promise<void> {
+  async retryPayment(
+    req: UserRequest,
+    res: Response
+  ): Promise<void> {
     try {
-      const { orderId } = req.params;
-      const order = await this._authService.cancelOrder(orderId);
-      res.status(httpStatus.OK).json({ success: true, data: order });
-    } catch (err) {
-      console.log(err);
-    }
-  }
 
-  async retryPayment(req: Request, res: Response): Promise<void> {
-    try {
       const { orderId } = req.params;
-      const {couponCode}=req.body
-      const order = await this._authService.retryPayment(orderId,couponCode);
-      res.status(httpStatus.OK).json(order);
+      const userId = req.user?.id;
+
+      if (!userId) {
+        res.sendStatus(401);
+        return;
+      }
+
+      const order =
+        await this._authService.retryPayment(
+          orderId,
+          userId
+        );
+
+      res.status(200).json(order);
+
     } catch (err) {
-      console.log(err);
+
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Something went wrong";
+
+      const status =
+        message === "Order not found" ? 404 :
+        message === "Order already paid" ? 409 :
+        message === "Payment confirmation pending" ? 409 :
+        500;
+
+      res.status(status).json({ message });
     }
   }
 
@@ -351,16 +369,31 @@ export class Authcontroller implements IAuthController {
     }
   }
 
-  async verifyOrder(req: Request, res: Response): Promise<void> {
+  async verifyOrder(
+    req: UserRequest,
+    res: Response
+  ): Promise<void> {
     try {
-      const result = await this._authService.verifyPayment(req.body);
-      res.status(httpStatus.OK).json(result);
-    } catch (err: unknown) {
-      console.error(err);
-      const message =
-        err instanceof Error ? err.message : "Something went wrong";
+      const userId = req.user?.id;
 
-      res.status(httpStatus.INTERNAL_SERVER_ERROR).json({ message });
+      if (!userId) {
+        res.sendStatus(401);
+        return;
+      }
+
+      const result = await this._authService.verifyPayment(
+        req.body,
+        userId
+      );
+
+      res.status(result.success ? 200 : 202).json(result);
+
+    } catch (err) {
+      console.error(err);
+
+      res.status(500).json({
+        message: "Payment verification failed",
+      });
     }
   }
 

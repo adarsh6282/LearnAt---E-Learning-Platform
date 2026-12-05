@@ -15,7 +15,6 @@ import { loadRazorpayScript } from "../../utils/loadRazorpay";
 import { errorToast, successToast } from "../../components/Toast";
 import type { CourseViewType } from "../../types/user.types";
 import {
-  cancelOrderS,
   CreateOrderS,
   fetchProgress,
   getCouponsByCourseS,
@@ -60,6 +59,9 @@ const CourseDetail: React.FC = () => {
   const [isCompleted, setIsCompleted] = useState<boolean>();
   const [previousOrder, setPreviousOrder] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [paymentPending, setPaymentPending] = useState(false);
+  const [isCheckoutBusy, setIsCheckoutBusy] = useState(false);
   const [isInstructorModalOpen, setIsInstructorModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<
     "overview" | "curriculum" | "instructor" | "reviews"
@@ -79,6 +81,70 @@ const CourseDetail: React.FC = () => {
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
     );
   };
+
+  const checkPaymentStatus = async () => {
+    if (!courseId) return;
+
+    setIsVerifying(true);
+
+    try {
+      const res = await getSpecificCourseS(courseId);
+
+      if (res.data.isEnrolled) {
+        setIsEnrolled(true);
+        setPaymentPending(false);
+        setPreviousOrder("");
+
+        successToast("Payment confirmed!");
+      } else {
+        setPaymentPending(true);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!paymentPending || isVerifying || !courseId) return;
+
+    let attempts = 0;
+    let stopped = false;
+    let timeoutId: ReturnType<typeof setTimeout>;
+
+    const checkStatus = async () => {
+      try {
+        const res = await getSpecificCourseS(courseId);
+
+        if (stopped) return;
+
+        if (res.data.isEnrolled) {
+          setIsEnrolled(true);
+          setPaymentPending(false);
+          setPreviousOrder("");
+
+          successToast("Payment confirmed!");
+          return;
+        }
+      } catch (err) {
+        console.error("Error checking payment status", err);
+      }
+
+      attempts++;
+
+      if (!stopped && attempts < 20) {
+        timeoutId = setTimeout(checkStatus, 3000);
+      }
+    };
+
+    timeoutId = setTimeout(checkStatus, 3000);
+
+    return () => {
+      stopped = true;
+      clearTimeout(timeoutId);
+    };
+  }, [paymentPending, isVerifying, courseId]);
 
   useEffect(() => {
     const fetchIsCourseCompleted = async () => {
@@ -105,133 +171,122 @@ const CourseDetail: React.FC = () => {
     fetchCoupons();
   }, [courseId]);
 
-  const handlePayment = async () => {
-    if (!course?._id) return;
-    const courseId = course._id;
-    const isScriptLoaded = await loadRazorpayScript();
-    if (!isScriptLoaded) {
-      alert("Razorpay SDK failed to load. Are you online?");
-      return;
-    }
+  const handlePaymentSuccess = async (response: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }) => {
+    setIsVerifying(true);
+    setPaymentPending(true);
 
     try {
+      const verifyRes = await verifyResS(response);
+
+      if (verifyRes.data.success) {
+        setIsEnrolled(true);
+        setPaymentPending(false);
+        setPreviousOrder("");
+
+        successToast("Payment Successful! You are enrolled.");
+      }
+    } catch (err) {
+      console.error("Payment verification error", err);
+    } finally {
+      setIsVerifying(false);
+      setIsCheckoutBusy(false);
+    }
+  };
+
+  const handlePayment = async () => {
+    if (!course?._id || isCheckoutBusy || paymentPending) return;
+
+    setIsCheckoutBusy(true);
+
+    try {
+      const isScriptLoaded = await loadRazorpayScript();
+
+      if (!isScriptLoaded) {
+        errorToast("Razorpay SDK failed to load.");
+        setIsCheckoutBusy(false);
+        return;
+      }
+
       const { data: order } = await CreateOrderS(
-        courseId,
-        selectedCoupon?.code,
+        course._id,
+        selectedCoupon?.code
       );
 
       const options = {
         key: import.meta.env.VITE_RAZORPAY_ID,
-        amount: order.amount,
+        amount: order.payableAmount,
         currency: order.currency,
         name: course.title,
         description: course.description,
         order_id: order.razorpayOrderId,
-        handler: async (response: {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }) => {
-          const verifyRes = await verifyResS({
-            razorpay_order_id: response.razorpay_order_id,
-            razorpay_payment_id: response.razorpay_payment_id,
-            razorpay_signature: response.razorpay_signature,
-          });
 
-          if (verifyRes.data.success) {
-            successToast("Payment Successful! You are enrolled.");
-            setIsEnrolled(true);
-          } else {
-            errorToast("Payment verification failed.");
-          }
-        },
+        handler: handlePaymentSuccess,
+
         modal: {
           ondismiss: async function () {
-            try {
-              await cancelOrderS(order._id!);
-              setSelectedCoupon(null);
-              setDiscountedPrice(null);
-              errorToast("Payment cancelled by user.");
-              await fetchCourse();
-            } catch (err) {
-              console.error("Error cancelling order", err);
-            }
+            setIsCheckoutBusy(false);
+            await fetchCourse();
           },
         },
       };
 
       const razor = new window.Razorpay(options);
       razor.open();
+
     } catch (err) {
       console.error("Error in payment", err);
-      errorToast("Course is purchased or payment in progress");
+      errorToast("Unable to initiate payment");
+      setIsCheckoutBusy(false);
+
+      await fetchCourse();
     }
   };
 
   const handleRetryPayment = async (orderId: string) => {
-    if (!course) return;
-    const isScriptLoaded = await loadRazorpayScript();
-    if (!isScriptLoaded) {
-      alert("Razorpay SDK failed to load. Are you online?");
-      return;
-    }
+    if (!course || isCheckoutBusy || paymentPending) return;
+
+    setIsCheckoutBusy(true);
 
     try {
-      const { data: order } = await RetryPaymentS(
-        orderId,
-        selectedCoupon?.code,
-      );
+      const isScriptLoaded = await loadRazorpayScript();
+
+      if (!isScriptLoaded) {
+        errorToast("Razorpay SDK failed to load.");
+        setIsCheckoutBusy(false);
+        return;
+      }
+
+      const { data: order } = await RetryPaymentS(orderId);
 
       const options = {
         key: import.meta.env.VITE_RAZORPAY_ID,
-        amount: order.amount,
+        amount: order.payableAmount,
         currency: order.currency,
         name: course.title,
         description: course.description,
         order_id: order.razorpayOrderId,
-        handler: async (response: {
-          razorpay_order_id: string;
-          razorpay_payment_id: string;
-          razorpay_signature: string;
-        }) => {
-          try {
-            const verifyRes = await verifyResS({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
+        handler: handlePaymentSuccess,
 
-            if (verifyRes.data.success) {
-              successToast("Payment Successful! You are enrolled.");
-              setIsEnrolled(true);
-            } else {
-              errorToast("Payment verification failed.");
-            }
-          } catch (err) {
-            console.error("Error verifying retry payment", err);
-            errorToast("Something went wrong verifying payment.");
-          }
-        },
         modal: {
           ondismiss: async function () {
-            try {
-              await cancelOrderS(order._id);
-              setSelectedCoupon(null);
-              setDiscountedPrice(null);
-              errorToast("Retry payment cancelled by user.");
-              await fetchCourse();
-            } catch (err) {
-              console.error("Error cancelling retry order", err);
-            }
+            setIsCheckoutBusy(false);
+            await fetchCourse();
           },
         },
       };
 
       const razor = new window.Razorpay(options);
       razor.open();
+
     } catch (err) {
       console.error("Error retrying payment", err);
-      errorToast("Unable to retry payment. Please try again later.");
+      setIsCheckoutBusy(false);
+
+      await fetchCourse();
     }
   };
 
@@ -297,8 +352,14 @@ const CourseDetail: React.FC = () => {
       const orderRes = await getUserCourseOrderS(courseId);
       const order = orderRes.data.order;
 
-      if (orderRes.data.hasOrder && order.status === "failed") {
-        setPreviousOrder(order._id);
+      if (!res.data.isEnrolled &&orderRes.data.hasOrder &&order &&["created", "failed"].includes(order.status)) {
+      setPreviousOrder(order._id);
+      } else {
+        setPreviousOrder("");
+      }
+
+      if (res.data.isEnrolled) {
+        setPaymentPending(false);
       }
 
       const resReviews = await getReviewsS(courseId);
@@ -764,19 +825,35 @@ const CourseDetail: React.FC = () => {
                 >
                   Continue to Course
                 </button>
+              ) : isVerifying ? (
+                <button
+                  disabled
+                  className="w-full bg-gradient-to-r from-blue-500 to-indigo-600 text-white py-3 px-4 rounded-full font-semibold mb-4 cursor-wait opacity-80 animate-pulse"
+                >
+                  Verifying Payment...
+                </button>
+              ) : paymentPending ? (
+                <button
+                  onClick={checkPaymentStatus}
+                  className="w-full bg-gradient-to-r from-amber-400 to-yellow-600 text-white py-3 px-4 rounded-full font-semibold cursor-pointer mb-4 hover:scale-105 transition-all duration-300"
+                >
+                  Check Payment Status
+                </button>
               ) : previousOrder ? (
                 <button
+                  disabled={isCheckoutBusy}
                   onClick={() => handleRetryPayment(previousOrder)}
-                  className="w-full bg-gradient-to-r from-yellow-400 to-orange-500 text-white py-3 px-4 rounded-full font-semibold hover:scale-105 transition-all duration-300 mb-4"
+                  className="w-full bg-gradient-to-r from-yellow-400 to-orange-500 text-white py-3 px-4 rounded-full font-semibold hover:scale-105 transition-all duration-300 mb-4 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                 >
-                  Retry Payment
+                  {isCheckoutBusy ? "Opening Checkout..." : "Retry Payment"}
                 </button>
               ) : (
                 <button
+                  disabled={isCheckoutBusy}
                   onClick={handlePayment}
-                  className="w-full bg-gradient-to-r from-cyan-500 to-fuchsia-600 text-white py-3 px-4 rounded-full font-semibold hover:scale-105 transition-all duration-300 mb-4"
+                  className="w-full bg-gradient-to-r from-cyan-500 to-fuchsia-600 text-white py-3 px-4 rounded-full font-semibold hover:scale-105 transition-all duration-300 mb-4 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100"
                 >
-                  Enroll Now
+                  {isCheckoutBusy ? "Opening Checkout..." : "Enroll Now"}
                 </button>
               )}
               <div className="space-y-4 text-sm">

@@ -4,7 +4,7 @@ import { ICourse } from "../../models/interfaces/course.interface";
 import { IOrder } from "../../models/interfaces/order.interface";
 import { IEnrollment } from "../../types/enrollment.types";
 import { IOrderRepository } from "../interfaces/order.interace";
-import { Types } from "mongoose";
+import { ClientSession, Types } from "mongoose";
 
 export interface IPurchase {
   _id: string | Types.ObjectId;
@@ -33,12 +33,37 @@ export class OrderRepository implements IOrderRepository {
       courseId: plainOrder.courseId.toString(),
       userId: plainOrder.userId.toString(),
       amount: Number(plainOrder.amount),
+      payableAmount: Number(plainOrder.payableAmount),
       status: plainOrder.status,
       razorpayOrderId: plainOrder.razorpayOrderId?.toString(),
       razorpayPaymentId: plainOrder.razorpayPaymentId?.toString(),
       razorpaySignature: plainOrder.razorpaySignature?.toString(),
       createdAt: plainOrder.createdAt,
     };
+  }
+
+  async markOrderAsPaidOnce(
+    razorpayOrderId: string,
+    razorpayPaymentId: string,
+    session: ClientSession
+  ): Promise<IOrder | null> {
+    return await Order.findOneAndUpdate(
+      {
+        razorpayOrderId,
+        status: { $in: ["created", "failed"] },
+      },
+      {
+        $set: {
+          status: "paid",
+          razorpayPaymentId,
+          paidAt: new Date(),
+        },
+      },
+      {
+        new: true,
+        session,
+      }
+    );
   }
 
   async getOrderById(orderId: string): Promise<IOrder | null> {
@@ -77,8 +102,15 @@ export class OrderRepository implements IOrderRepository {
     return await Order.findByIdAndUpdate(orderId, { status: "paid" });
   }
 
-  async getOrderByRazorpayId(razorpayOrderId: string): Promise<IOrder | null> {
-    return await Order.findOne({ razorpayOrderId });
+  async getOrderByRazorpayId(
+    razorpayOrderId: string,
+    session?: ClientSession
+  ): Promise<IOrder | null> {
+    return await Order.findOne(
+      { razorpayOrderId },
+      null,
+      { session }
+    );
   }
 
   async isUserEnrolled(courseId: string, userId: string): Promise<boolean> {
