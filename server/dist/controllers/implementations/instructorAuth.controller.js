@@ -363,7 +363,7 @@ class InstructorAuthController {
             domain: "learnat.serveftp.com",
             path: "/",
         });
-        res.status(200).json({ message: "Logged out successfully" });
+        res.status(statusCodes_1.httpStatus.OK).json({ message: "Logged out successfully" });
     }
     async getPurchasedStudents(req, res) {
         try {
@@ -595,7 +595,7 @@ class InstructorAuthController {
             res.status(statusCodes_1.httpStatus.OK).json({ token });
         }
         catch (error) {
-            res.status(500).json({ error: error.message });
+            res.status(statusCodes_1.httpStatus.INTERNAL_SERVER_ERROR).json({ error: error.message });
         }
     }
     async updateQuiz(req, res) {
@@ -622,6 +622,44 @@ class InstructorAuthController {
             const { isLive, sessionId } = req.body;
             await this._livesessionService.endSession(isLive, sessionId);
             res.status(statusCodes_1.httpStatus.OK).json({ message: "Session Ended" });
+        }
+        catch (err) {
+            console.log(err);
+        }
+    }
+    async addCoupon(req, res) {
+        try {
+            const { code, discount, expiresAt, maxUses } = req.body;
+            const instructor = req.instructor?.id;
+            const { courseId } = req.params;
+            await this._instructorAuthService.addCoupon(code, discount, expiresAt, maxUses, courseId, instructor);
+            res.status(statusCodes_1.httpStatus.CREATED).json({ message: "Coupon Created Successfully" });
+        }
+        catch (err) {
+            console.log(err);
+        }
+    }
+    async getCouponsForInstructors(req, res) {
+        try {
+            const instructor = req.instructor?.id;
+            if (!instructor) {
+                res.status(statusCodes_1.httpStatus.UNAUTHORIZED).json({ message: "Instructor not found" });
+                return;
+            }
+            const coupons = await this._instructorAuthService.getCouponsForInstructors(instructor);
+            res.status(statusCodes_1.httpStatus.OK).json(coupons);
+        }
+        catch (err) {
+            console.log(err);
+        }
+    }
+    async updateCoupon(req, res) {
+        try {
+            const instructorId = req.instructor?.id;
+            const { id } = req.params;
+            const { code, discount, expiresAt, maxUses } = req.body;
+            const updated = await this._instructorAuthService.updateCoupon(id, instructorId, code, discount, expiresAt, maxUses);
+            res.status(statusCodes_1.httpStatus.OK).json(updated);
         }
         catch (err) {
             console.log(err);

@@ -24,9 +24,10 @@ const course_routes_1 = __importDefault(require("./routes/course.routes"));
 const review_routes_1 = __importDefault(require("./routes/review.routes"));
 const chat_routes_1 = __importDefault(require("./routes/chat.routes"));
 const message_routes_1 = __importDefault(require("./routes/message.routes"));
+const webhook_routes_1 = __importDefault(require("./routes/webhook.routes"));
 (0, db_config_1.default)();
 const allowedOrigins = [
-    'https://learnat.vercel.app',
+    'https://learnat.site',
     'http://localhost:5173'
 ];
 app.use((0, cors_1.default)({
@@ -35,6 +36,7 @@ app.use((0, cors_1.default)({
     methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
 }));
+app.use("/webhooks", webhook_routes_1.default);
 app.use((0, nocache_1.default)());
 app.use((0, helmet_1.default)());
 app.use((0, morgan_1.default)("dev"));

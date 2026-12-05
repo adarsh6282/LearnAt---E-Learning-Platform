@@ -237,9 +237,9 @@ class Authcontroller {
     }
     async buyCourse(req, res) {
         try {
-            const { courseId } = req.body;
+            const { courseId, couponCode } = req.body;
             const userId = req.user?.id;
-            const order = await this._authService.createOrder(courseId, userId);
+            const order = await this._authService.createOrder(courseId, userId, couponCode);
             res.status(statusCodes_1.httpStatus.OK).json(order);
         }
         catch (err) {
@@ -248,24 +248,26 @@ class Authcontroller {
             res.status(statusCodes_1.httpStatus.INTERNAL_SERVER_ERROR).json({ message });
         }
     }
-    async cancelOrder(req, res) {
-        try {
-            const { orderId } = req.params;
-            const order = await this._authService.cancelOrder(orderId);
-            res.status(statusCodes_1.httpStatus.OK).json({ success: true, data: order });
-        }
-        catch (err) {
-            console.log(err);
-        }
-    }
     async retryPayment(req, res) {
         try {
             const { orderId } = req.params;
-            const order = await this._authService.retryPayment(orderId);
-            res.status(statusCodes_1.httpStatus.OK).json(order);
+            const userId = req.user?.id;
+            if (!userId) {
+                res.sendStatus(401);
+                return;
+            }
+            const order = await this._authService.retryPayment(orderId, userId);
+            res.status(200).json(order);
         }
         catch (err) {
-            console.log(err);
+            const message = err instanceof Error
+                ? err.message
+                : "Something went wrong";
+            const status = message === "Order not found" ? 404 :
+                message === "Order already paid" ? 409 :
+                    message === "Payment confirmation pending" ? 409 :
+                        500;
+            res.status(status).json({ message });
         }
     }
     async getPreviousOrder(req, res) {
@@ -291,13 +293,19 @@ class Authcontroller {
     }
     async verifyOrder(req, res) {
         try {
-            const result = await this._authService.verifyPayment(req.body);
-            res.status(statusCodes_1.httpStatus.OK).json(result);
+            const userId = req.user?.id;
+            if (!userId) {
+                res.sendStatus(401);
+                return;
+            }
+            const result = await this._authService.verifyPayment(req.body, userId);
+            res.status(result.success ? 200 : 202).json(result);
         }
         catch (err) {
             console.error(err);
-            const message = err instanceof Error ? err.message : "Something went wrong";
-            res.status(statusCodes_1.httpStatus.INTERNAL_SERVER_ERROR).json({ message });
+            res.status(500).json({
+                message: "Payment verification failed",
+            });
         }
     }
     async markLectureWatched(req, res) {
@@ -580,6 +588,7 @@ class Authcontroller {
                 percentage: result.percentage,
                 passed: result.passed,
                 isCertificateIssued: result.isCertificateIssued,
+                celebrate: result.celebrate
             });
         }
         catch (err) {
@@ -645,6 +654,16 @@ class Authcontroller {
             res.status(statusCodes_1.httpStatus.INTERNAL_SERVER_ERROR).json({
                 error: error.message,
             });
+        }
+    }
+    async getCouponsForCourse(req, res) {
+        try {
+            const { courseId } = req.params;
+            const coupons = await this._authService.getCouponsForCourse(courseId);
+            res.status(statusCodes_1.httpStatus.OK).json(coupons);
+        }
+        catch (err) {
+            console.log(err);
         }
     }
 }

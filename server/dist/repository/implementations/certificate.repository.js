@@ -24,7 +24,7 @@ class CertificateRepository {
                 .populate("course", "title")
                 .skip(skip)
                 .limit(limit),
-            certificateModel_1.default.countDocuments(),
+            certificateModel_1.default.countDocuments({ user: userId }),
         ]);
         const totalPages = Math.ceil(total / limit);
         return {

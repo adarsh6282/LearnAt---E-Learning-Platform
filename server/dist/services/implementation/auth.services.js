@@ -44,6 +44,7 @@ const jwt_1 = require("../../utils/jwt");
 const cloudinary_config_1 = __importDefault(require("../../config/cloudinary.config"));
 const razorpay_config_1 = __importDefault(require("../../config/razorpay.config"));
 const crypto_1 = __importDefault(require("crypto"));
+const mongoose_1 = __importDefault(require("mongoose"));
 const socket_1 = require("../../socket/socket");
 const user_mapper_1 = require("../../Mappers/user.mapper");
 const instructor_mapper_1 = require("../../Mappers/instructor.mapper");
@@ -53,7 +54,7 @@ const progress_mapper_1 = require("../../Mappers/progress.mapper");
 const notification_mapper_1 = require("../../Mappers/notification.mapper");
 const complaint_mapper_1 = require("../../Mappers/complaint.mapper");
 class AuthService {
-    constructor(_userRepository, _otpRepository, _adminRepository, _instructorRepository, _courseRepository, _orderRepsitory, _progressRepository, _walletRepository, _complaintRepository, _notificationRepository, _certificateRepository, _categoryRepository, _quizRepository, _quizResultRepository, _livesessionRepository) {
+    constructor(_userRepository, _otpRepository, _adminRepository, _instructorRepository, _courseRepository, _orderRepsitory, _progressRepository, _walletRepository, _complaintRepository, _notificationRepository, _certificateRepository, _categoryRepository, _quizRepository, _quizResultRepository, _reviewRepository, _couponRepository) {
         this._userRepository = _userRepository;
         this._otpRepository = _otpRepository;
         this._adminRepository = _adminRepository;
@@ -68,7 +69,8 @@ class AuthService {
         this._categoryRepository = _categoryRepository;
         this._quizRepository = _quizRepository;
         this._quizResultRepository = _quizResultRepository;
-        this._livesessionRepository = _livesessionRepository;
+        this._reviewRepository = _reviewRepository;
+        this._couponRepository = _couponRepository;
     }
     async registerUser(email) {
         const existingAdmin = await this._adminRepository.findAdminByEmail(email);
@@ -83,10 +85,11 @@ class AuthService {
         if (existingUser)
             throw new Error("User already exists");
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -128,10 +131,11 @@ class AuthService {
             throw new Error("No user found");
         }
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -164,10 +168,11 @@ class AuthService {
             throw new Error("NO user found");
         }
         const otp = (0, otpGenerator_1.default)();
+        const otpExpiry = (0, otpGenerator_1.generateOtpExpiry)();
         await this._otpRepository.saveOTP({
             email: email,
             otp: otp,
-            expiresAt: otpGenerator_1.otpExpiry,
+            expiresAt: otpExpiry,
         });
         await (0, sendMail_1.sendMail)(email, otp);
     }
@@ -195,7 +200,14 @@ class AuthService {
     }
     async getCoursesService(page, limit, search, category, minPrice, maxPrice) {
         const { courses, total, totalPages } = await this._courseRepository.findCourses(page, limit, search, category, minPrice, maxPrice);
-        return { courses: (0, course_mapper_1.toCourseDTOList)(courses), total, totalPages };
+        const coursesWithRatings = await Promise.all(courses.map(async (course) => {
+            const rating = await this._reviewRepository.getAverageRating(course._id.toString());
+            return {
+                ...course.toObject(),
+                rating: rating > 0 ? Number(rating.toFixed(1)) : 0,
+            };
+        }));
+        return { courses: (0, course_mapper_1.toDisplayCourseDTOList)(coursesWithRatings), total, totalPages };
     }
     async getCategory() {
         return await this._categoryRepository.getCategory();
@@ -211,7 +223,7 @@ class AuthService {
             isEnrolled,
         };
     }
-    async createOrder(courseId, userId) {
+    async createOrder(courseId, userId, couponCode) {
         const course = await this._courseRepository.findCourseById(courseId);
         if (!course) {
             throw new Error("Course dont't exist");
@@ -219,125 +231,211 @@ class AuthService {
         const existing = await this._orderRepsitory.findExistingOrder({
             userId,
             courseId,
-            status: { $in: ["created", "paid"] },
+            status: {
+                $in: ["created", "paid", "failed"],
+            },
         });
         if (existing) {
             throw new Error("Course is purchased or payment in progress");
         }
+        const originalAmount = course.price;
+        let finalAmount = course.price;
+        let appliedCoupon = null;
+        if (couponCode) {
+            const coupon = await this._couponRepository.findCouponByCode(couponCode);
+            if (!coupon)
+                throw new Error("Invalid coupon");
+            if (coupon.courseId.toString() !== courseId)
+                throw new Error("Coupon does not belong to this course");
+            if (coupon.expiresAt < new Date())
+                throw new Error("Coupon has expired");
+            if (coupon.usedCount >= coupon.maxUses)
+                throw new Error("Coupon usage limit reached");
+            const discountAmount = (finalAmount * coupon.discount) / 100;
+            finalAmount = Math.round(finalAmount - discountAmount);
+            appliedCoupon = coupon;
+        }
         const options = {
-            amount: course.price * 100,
+            amount: finalAmount * 100,
             currency: "INR",
             receipt: `receipt_${Date.now()}`,
         };
         const razorpayOrder = await razorpay_config_1.default.orders.create(options);
-        const amount = course.price;
         const order = await this._orderRepsitory.createOrderRecord({
             userId,
             courseId,
-            amount: amount,
+            amount: originalAmount,
+            discountAmount: finalAmount,
+            payableAmount: finalAmount * 100,
             currency: "INR",
             razorpayOrderId: razorpayOrder.id,
             status: "created",
+            couponCode: appliedCoupon?.code || "",
         });
         if (!order) {
             throw new Error("failed to create order");
         }
         return (0, order_mapper_1.toOrderDTO)(order);
     }
-    async cancelOrder(orderId) {
+    async retryPayment(orderId, userId) {
         const order = await this._orderRepsitory.getOrderById(orderId);
-        if (!order)
-            throw new Error("Order not found");
-        if (order.status === "paid")
-            throw new Error("Cannot cancel a paid order");
-        const updated = await this._orderRepsitory.cancelOrder(orderId, "failed");
-        if (!updated) {
-            throw new Error("failed to update the order");
-        }
-        return (0, order_mapper_1.toOrderDTO)(updated);
-    }
-    async retryPayment(orderId) {
-        const existingOrder = await this._orderRepsitory.getOrderById(orderId);
-        if (!existingOrder) {
+        if (!order || order.userId.toString() !== userId) {
             throw new Error("Order not found");
         }
-        if (existingOrder.status === "paid") {
+        if (order.status === "paid") {
             throw new Error("Order already paid");
         }
-        const course = await this._courseRepository.findCourseById(existingOrder.courseId.toString());
-        if (!course)
-            throw new Error("Course not found");
-        const razorPayOrder = await razorpay_config_1.default.orders.create({
-            amount: existingOrder.amount * 100,
-            currency: "INR",
-            receipt: `receipt_${Date.now()}`,
-        });
-        const updatedOrder = await this._orderRepsitory.updateOrderForRetry(existingOrder._id.toString(), razorPayOrder.id);
-        if (!updatedOrder) {
-            throw new Error("failed to retry the order");
+        if (!order.razorpayOrderId) {
+            throw new Error("Razorpay order ID missing");
         }
-        return (0, order_mapper_1.toOrderDTO)(updatedOrder);
+        const payments = await razorpay_config_1.default.orders.fetchPayments(order.razorpayOrderId);
+        const capturedPayment = payments.items.find((payment) => payment.status === "captured");
+        if (capturedPayment) {
+            await this.processSuccessfulPayment({
+                razorpayOrderId: order.razorpayOrderId,
+                razorpayPaymentId: capturedPayment.id,
+                amount: Number(capturedPayment.amount),
+                currency: capturedPayment.currency,
+            });
+            throw new Error("Order already paid");
+        }
+        const pendingPayment = payments.items.some((payment) => payment.status === "authorized" ||
+            payment.status === "created");
+        if (pendingPayment) {
+            throw new Error("Payment confirmation pending");
+        }
+        const razorpayOrder = await razorpay_config_1.default.orders.fetch(order.razorpayOrderId);
+        if (razorpayOrder.status === "paid") {
+            throw new Error("Payment confirmation pending");
+        }
+        return (0, order_mapper_1.toOrderDTO)(order);
     }
-    async verifyPayment({ razorpay_order_id, razorpay_payment_id, razorpay_signature, }) {
-        const body = razorpay_order_id + "|" + razorpay_payment_id;
+    async verifyPayment({ razorpay_order_id, razorpay_payment_id, razorpay_signature, }, userId) {
+        console.log("Razorpay Order ID:", razorpay_order_id);
+        console.log("Authenticated User ID:", userId);
+        const order = await this._orderRepsitory.getOrderByRazorpayId(razorpay_order_id);
+        console.log("Order found:", !!order);
+        console.log("Database User ID:", order?.userId?.toString());
+        console.log("Database Order ID:", order?.razorpayOrderId);
+        if (!order || order.userId.toString() !== userId) {
+            throw new Error("Order not found");
+        }
+        const body = order.razorpayOrderId + "|" + razorpay_payment_id;
         const expectedSignature = crypto_1.default
             .createHmac("sha256", process.env.RAZORPAY_SECRET)
             .update(body)
-            .digest("hex");
-        if (expectedSignature !== razorpay_signature) {
+            .digest();
+        if (!/^[a-f0-9]{64}$/i.test(razorpay_signature) ||
+            !crypto_1.default.timingSafeEqual(expectedSignature, Buffer.from(razorpay_signature, "hex"))) {
             throw new Error("Invalid signature");
         }
-        const order = await this._orderRepsitory.getOrderByRazorpayId(razorpay_order_id);
-        if (!order)
-            throw new Error("Order not found");
-        await this._orderRepsitory.markOrderAsPaid(order._id);
-        const user = await this._userRepository.findById(order.userId);
-        await this._courseRepository.addEnrolledUser(order.courseId.toString(), order.userId.toString());
-        const course = await this._courseRepository.findCourseById(order.courseId?.toString());
-        if (!course || !course.instructor)
-            throw new Error("Course or instructor not found");
-        const instructorAmount = order.amount * 0.8;
-        instructorAmount.toFixed(2);
-        const adminCommission = order.amount * 0.2;
-        adminCommission.toFixed(2);
-        const courseId = typeof order.courseId === "string"
-            ? order.courseId
-            : order.courseId.toString();
-        await this._walletRepository.creditWallet({
-            ownerType: "instructors",
-            ownerId: course.instructor._id.toString(),
-            courseId: courseId,
-            amount: instructorAmount,
-            description: `Credited for the course named ${course.title} by ${user?.name}`,
-        });
-        await this._walletRepository.creditWallet({
-            ownerType: "admin",
-            courseId: courseId,
-            amount: adminCommission,
-            description: `Admin Commission for the course named ${course.title} by ${user?.name}`,
-        });
-        await this._notificationRepository.createNotification({
-            receiverId: course.instructor.id.toString(),
-            receiverModel: "Instructor",
-            message: `Your course "${course.title}" was purchased by ${user?.name}. ₹${instructorAmount.toFixed(2)} has been credited to your wallet.`,
-        });
-        (0, socket_1.sendNotificationToUser)(course.instructor.id.toString(), "you have new notification");
-        await this._notificationRepository.createNotification({
-            receiverId: user?.id.toString(),
-            receiverModel: "User",
-            message: `Your Purchased course "${course.title}" of rupees ${course.price}`,
-        });
-        (0, socket_1.sendNotificationToUser)(user?.id.toString(), "you have new notification");
-        const admin = await this._adminRepository.findOneAdmin();
-        if (admin) {
-            await this._notificationRepository.createNotification({
-                receiverId: admin.id,
-                receiverModel: "Admin",
-                message: `The course "${course.title}" was purchased by ${user?.name}. ₹${adminCommission.toFixed(2)} credited to the Admin wallet.`,
-            });
-            (0, socket_1.sendNotificationToUser)(admin.id.toString(), "you have new notification");
+        const payment = await razorpay_config_1.default.payments.fetch(razorpay_payment_id);
+        if (payment.order_id !== order.razorpayOrderId) {
+            throw new Error("Payment order mismatch");
         }
-        return { success: true };
+        if (payment.status !== "captured") {
+            return {
+                success: false,
+                status: "pending",
+            };
+        }
+        return await this.processSuccessfulPayment({
+            razorpayOrderId: razorpay_order_id,
+            razorpayPaymentId: payment.id,
+            amount: Number(payment.amount),
+            currency: payment.currency,
+        });
+    }
+    async processSuccessfulPayment(payment) {
+        const receiverIds = await mongoose_1.default.connection.transaction(async (session) => {
+            const order = await this._orderRepsitory.getOrderByRazorpayId(payment.razorpayOrderId, session);
+            if (!order) {
+                throw new Error("Order not found");
+            }
+            if (!Number.isSafeInteger(payment.amount) ||
+                payment.amount <= 0 ||
+                order.payableAmount !== payment.amount ||
+                order.currency !== payment.currency) {
+                throw new Error("Payment amount or currency mismatch");
+            }
+            if (order.status === "paid") {
+                if (order.razorpayPaymentId !== payment.razorpayPaymentId) {
+                    throw new Error("Payment ID mismatch");
+                }
+                return [];
+            }
+            const updatedOrder = await this._orderRepsitory.markOrderAsPaidOnce(payment.razorpayOrderId, payment.razorpayPaymentId, session);
+            if (!updatedOrder) {
+                throw new Error("Unable to process order");
+            }
+            const course = await this._courseRepository.findCourseById(order.courseId.toString(), session);
+            if (!course || !course.instructor) {
+                throw new Error("Course or instructor not found");
+            }
+            const courseId = order.courseId.toString();
+            const userId = order.userId.toString();
+            const instructorId = course.instructor._id.toString();
+            if (order.couponCode) {
+                await this._couponRepository.updateUsedCount(order.couponCode, session);
+            }
+            await this._courseRepository.addEnrolledUser(courseId, userId, session);
+            const instructorPaise = Math.round(payment.amount * 0.8);
+            const adminPaise = payment.amount - instructorPaise;
+            const instructorAmount = instructorPaise / 100;
+            const adminCommission = adminPaise / 100;
+            await this._walletRepository.creditWallet({
+                ownerType: "instructors",
+                ownerId: instructorId,
+                courseId,
+                amount: instructorAmount,
+                description: `Payment for ${course.title}`,
+            }, session);
+            await this._walletRepository.creditWallet({
+                ownerType: "admin",
+                courseId,
+                amount: adminCommission,
+                description: `Commission for ${course.title}`,
+            }, session);
+            const instructorNotification = await this._notificationRepository.createNotification({
+                receiverId: instructorId,
+                receiverModel: "Instructor",
+                message: `Your course "${course.title}" was purchased. ₹${instructorAmount} credited.`,
+            }, session);
+            const userNotification = await this._notificationRepository.createNotification({
+                receiverId: userId,
+                receiverModel: "User",
+                message: `You successfully purchased "${course.title}".`,
+            }, session);
+            if (!instructorNotification || !userNotification) {
+                throw new Error("Failed to create notifications");
+            }
+            const recipients = [instructorId, userId];
+            const admin = await this._adminRepository.findOneAdmin();
+            if (admin) {
+                const notification = await this._notificationRepository.createNotification({
+                    receiverId: admin.id.toString(),
+                    receiverModel: "Admin",
+                    message: `₹${adminCommission} credited for ${course.title}.`,
+                }, session);
+                if (!notification) {
+                    throw new Error("Failed to create admin notification");
+                }
+                recipients.push(admin.id.toString());
+            }
+            return recipients;
+        });
+        for (const receiverId of receiverIds) {
+            try {
+                (0, socket_1.sendNotificationToUser)(receiverId, "you have new notification");
+            }
+            catch (error) {
+                console.error("Socket notification failed", error);
+            }
+        }
+        return {
+            success: true,
+            status: "paid",
+        };
     }
     async getPreviousOrder(userId, courseId) {
         const order = await this._orderRepsitory.getPreviousOrder(userId, courseId);
@@ -480,7 +578,11 @@ class AuthService {
             isCertificateIssued: passed,
         });
         await this._progressRepository.makeCertificateIssued(userId, courseId, isCertificateIssued);
-        return { score, percentage, passed, isCertificateIssued };
+        return { score, percentage, passed, isCertificateIssued, celebrate: isCertificateIssued };
+    }
+    async getCouponsForCourse(courseId) {
+        const coupons = await this._couponRepository.findCouponsForCourse(courseId);
+        return coupons;
     }
 }
 exports.AuthService = AuthService;

@@ -15,7 +15,7 @@ export class WebhookController implements IWebhookController {
   ): Promise<void> {
 
     const signature = req.get("x-razorpay-signature");
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const secret = process.env.WEBHOOK_SECRET;
 
     if (!secret) {
       res.sendStatus(500);

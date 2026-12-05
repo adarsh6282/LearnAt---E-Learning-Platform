@@ -482,7 +482,7 @@ export class AuthService implements IAuthService {
         razorpay_order_id
       );
 
-    if (!order || order.userId.toString() !== userId) {
+    if (!order || order.userId.toString() !== userId.toString()) {
       throw new Error("Order not found");
     }
 

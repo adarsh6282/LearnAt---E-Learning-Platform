@@ -7,9 +7,15 @@ exports.WalletRepository = void 0;
 const walletModel_1 = __importDefault(require("../../models/implementations/walletModel"));
 const mongoose_1 = __importDefault(require("mongoose"));
 class WalletRepository {
-    async creditWallet({ ownerType, ownerId, amount, courseId, description, }) {
-        const query = ownerType === "admin" ? { ownerType } : { ownerType, ownerId };
-        return await walletModel_1.default.findOneAndUpdate(query, {
+    async creditWallet(data, session) {
+        const { ownerType, ownerId, courseId, amount, description, } = data;
+        if (ownerType === "instructors" && !ownerId) {
+            throw new Error("Instructor ID is required");
+        }
+        const query = ownerType === "admin"
+            ? { ownerType }
+            : { ownerType, ownerId };
+        const wallet = await walletModel_1.default.findOneAndUpdate(query, {
             $inc: { balance: amount },
             $push: {
                 transactions: {
@@ -19,7 +25,14 @@ class WalletRepository {
                     description,
                 },
             },
-        }, { upsert: true, new: true });
+        }, {
+            new: true,
+            upsert: true,
+            session,
+        });
+        if (!wallet) {
+            throw new Error("Failed to credit wallet");
+        }
     }
     async findWalletOfInstructor(InstructorId, page, limit) {
         const skip = (page - 1) * limit;
