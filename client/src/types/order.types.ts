@@ -6,6 +6,7 @@ export interface IOrder {
   razorpayPaymentId?: string;
   razorpaySignature?: string;
   amount: number;
+  payableAmount: number;
   status: "created" | "paid" | "failed";
   currency?:string
   createdAt?: Date;
@@ -13,5 +14,5 @@ export interface IOrder {
 
 export interface VerifyResponse {
   success: boolean;
-  order: IOrder;
+  status: "paid" | "pending";
 }
