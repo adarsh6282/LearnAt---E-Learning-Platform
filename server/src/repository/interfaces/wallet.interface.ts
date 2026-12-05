@@ -1,5 +1,5 @@
 import { ITransaction, IWallet } from "../../models/interfaces/wallet.interface";
-import { Types } from "mongoose";
+import { ClientSession, Types } from "mongoose";
 
 export interface IWalletRepository {
   creditWallet({
@@ -8,12 +8,14 @@ export interface IWalletRepository {
     amount,
     courseId,
     description,
+    session
   }: {
     ownerType: "instructors" | "admin";
     ownerId?: string | Types.ObjectId;
     amount: number;
     courseId: string;
     description: string;
+    session?:ClientSession
   }): Promise<IWallet | null>;
 
   findWalletOfInstructor(InstructorId: string,page:number,limit:number): Promise<{wallet:Partial<IWallet>,total:number,totalPages:number,transactions:ITransaction[]}>

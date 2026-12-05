@@ -2,6 +2,7 @@ import { ICoupon } from "../../models/interfaces/coupon.interface";
 import { ICouponRepository } from "../interfaces/coupon.interface";
 import Coupon from "../../models/implementations/couponModel";
 import { InstructorAuth } from "./instructorAuth.repository";
+import { ClientSession } from "mongoose";
 
 export class CouponRepository implements ICouponRepository {
   async addCoupon(
@@ -30,13 +31,25 @@ export class CouponRepository implements ICouponRepository {
     return await Coupon.find({ courseId: courseId });
   }
 
-  async updateUsedCount(couponCode: string): Promise<ICoupon | null> {
-    return await Coupon.findOneAndUpdate(
-      { code: couponCode },
-      { $inc: { usedCount: 1 } },
-      { new: true }
-    );
+  async updateUsedCount(
+  couponCode: string,
+  session?: ClientSession
+): Promise<void> {
+
+  const result = await Coupon.findOneAndUpdate(
+    { code: couponCode },
+    {
+      $inc: {
+        usedCount: 1,
+      },
+    },
+    { session }
+  );
+
+  if (!result) {
+    throw new Error("Failed to update coupon");
   }
+}
 
   async getCouponsForInstructors(instructorId: string): Promise<ICoupon[] | null> {
     return await Coupon.find({instructorId:instructorId})

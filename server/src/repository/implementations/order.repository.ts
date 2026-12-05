@@ -33,6 +33,7 @@ export class OrderRepository implements IOrderRepository {
       courseId: plainOrder.courseId.toString(),
       userId: plainOrder.userId.toString(),
       amount: Number(plainOrder.amount),
+      payableAmount: Number(plainOrder.payableAmount),
       status: plainOrder.status,
       razorpayOrderId: plainOrder.razorpayOrderId?.toString(),
       razorpayPaymentId: plainOrder.razorpayPaymentId?.toString(),

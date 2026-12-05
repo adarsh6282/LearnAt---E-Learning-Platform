@@ -1,3 +1,4 @@
+import { ClientSession } from "mongoose";
 import { ICourse } from "../../models/interfaces/course.interface";
 
 export interface ICourseRepository {
@@ -30,7 +31,7 @@ export interface ICourseRepository {
     courseId: string,
     courseData: Partial<ICourse>
   ): Promise<ICourse | null>;
-  addEnrolledUser(courseId: string, userId: string): Promise<ICourse | null>;
+  addEnrolledUser(courseId: string, userId: string, session?:ClientSession): Promise<void>;
   getCourseStats(): Promise<{ title: string; enrolledCount: number }[]>;
   findByPurchasedUser(userId: string): Promise<string[]>;
   getUsersByInstructor(instructorId: string): Promise<string[]>;

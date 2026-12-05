@@ -1,7 +1,7 @@
 import { IWallet } from "../../models/interfaces/wallet.interface";
 import { IWalletRepository } from "../interfaces/wallet.interface";
 import Wallet from "../../models/implementations/walletModel";
-import mongoose, { Types } from "mongoose";
+import mongoose, { ClientSession, Types } from "mongoose";
 import { ITransaction } from "../../models/interfaces/wallet.interface";
 
 export class WalletRepository implements IWalletRepository {
@@ -11,12 +11,14 @@ export class WalletRepository implements IWalletRepository {
     amount,
     courseId,
     description,
+    session
   }: {
     ownerType: "instructors" | "admin";
     ownerId: string | Types.ObjectId;
     amount: number;
     courseId: string;
     description: string;
+    session?:ClientSession
   }): Promise<IWallet | null> {
     const query =
       ownerType === "admin" ? { ownerType } : { ownerType, ownerId };
@@ -33,7 +35,7 @@ export class WalletRepository implements IWalletRepository {
           },
         },
       },
-      { upsert: true, new: true }
+      {new: true,upsert: true,session}
     );
   }
 
